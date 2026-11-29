@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, GripVertical, Plus } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, ClipboardList, GripVertical, Paperclip, Plus } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import { abrirAnexo } from '../../lib/anexos';
 import { supabase } from '../../lib/supabase';
 import { useBloqueios, useTempoReal } from '../../lib/dados';
 import {
@@ -14,15 +17,21 @@ import {
   nomeDiaCurto,
   somarDias,
 } from '../../lib/datas';
-import type { Gravacao, Periodo, Slot, Solicitacao } from '../../lib/tipos';
-import { Botao, Carregando, useToast } from '../../components/ui';
+import type { Gravacao, Periodo, PlanejamentoResumo, Slot, Solicitacao } from '../../lib/tipos';
+import type { DadosConfirmacao } from '../../lib/mensagens';
+import { Botao, Carregando, Modal, Selo, useToast } from '../../components/ui';
+import { ResumoHorario } from '../../components/comuns';
 import { GravacaoModal, NovaGravacaoModal } from '../../components/painel/ModaisGravacao';
+import { ModalConfirmada } from '../../components/painel/Mensagens';
 import { useMover } from '../../components/painel/acoes';
 
 type PedidoSlot = Pick<Solicitacao, 'opcao1_data' | 'opcao1_periodo' | 'opcao2_data' | 'opcao2_periodo'>;
 
 export default function Agenda() {
   const { mostrar } = useToast();
+  const { papel } = useAuth();
+  // Quem planeja só vê a agenda: não agenda, não arrasta e não altera gravações
+  const leitura = papel !== 'admin';
   const hoje = hojeBR();
   const [semana, setSemana] = useState(inicioDaSemana(hoje));
   const dias = diasUteisDaSemana(semana);
@@ -35,28 +44,41 @@ export default function Agenda() {
   const [nova, setNova] = useState<{ slot: Slot | null } | null>(null);
   const [arrastando, setArrastando] = useState<string | null>(null);
   const [alvo, setAlvo] = useState<string | null>(null);
+  const [planejamentos, setPlanejamentos] = useState<Map<string, PlanejamentoResumo>>(new Map());
+  const [confirmada, setConfirmada] = useState<DadosConfirmacao | null>(null);
+  const [vendo, setVendo] = useState<Gravacao | null>(null);
 
   const carregar = useCallback(async () => {
-    const [g, s] = await Promise.all([
+    const [g, s, pl] = await Promise.all([
       supabase
         .from('gravacoes')
         .select('*, clientes(*)')
         .in('status', ['confirmada', 'realizada', 'nao_realizada'])
         .gte('data', semana)
         .lte('data', sexta),
+      leitura
+        ? Promise.resolve({ data: [] })
+        : supabase
+            .from('solicitacoes')
+            .select('opcao1_data, opcao1_periodo, opcao2_data, opcao2_periodo')
+            .eq('status', 'pendente'),
       supabase
-        .from('solicitacoes')
-        .select('opcao1_data, opcao1_periodo, opcao2_data, opcao2_periodo')
-        .eq('status', 'pendente'),
+        .from('planejamentos')
+        .select('id, gravacao_id, status, prazo, proposta_status')
+        .gte('data', semana)
+        .lte('data', sexta),
     ]);
     setGravacoes((g.data as Gravacao[] | null) ?? []);
     setPendentes((s.data as PedidoSlot[] | null) ?? []);
-  }, [semana, sexta]);
+    const mapaPl = new Map<string, PlanejamentoResumo>();
+    for (const x of (pl.data as PlanejamentoResumo[] | null) ?? []) if (x.gravacao_id) mapaPl.set(x.gravacao_id, x);
+    setPlanejamentos(mapaPl);
+  }, [semana, sexta, leitura]);
 
   useEffect(() => {
     carregar();
   }, [carregar]);
-  useTempoReal(['gravacoes', 'solicitacoes'], carregar);
+  useTempoReal(leitura ? ['gravacoes', 'planejamentos'] : ['gravacoes', 'solicitacoes', 'planejamentos'], carregar);
 
   const { mover, modal: modalTroca } = useMover(carregar);
 
@@ -101,7 +123,7 @@ export default function Agenda() {
     const pedidos = pedidosPorSlot.get(chave) ?? 0;
     const passado = slot.data < hoje;
     const destacado = alvo === chave && !!arrastando && !fechado && !passado;
-    const alvoProps = {
+    const alvoProps = leitura ? {} : {
       onDragOver: (e: DragEvent) => {
         if (fechado || passado) return;
         e.preventDefault();
@@ -132,7 +154,8 @@ export default function Agenda() {
             : c?.tipo === 'novo'
               ? 'border-l-ambar'
               : 'border-l-azul';
-      const arrastavel = g.status === 'confirmada' && !passado;
+      const arrastavel = !leitura && g.status === 'confirmada' && !passado;
+      const pl = g.status === 'confirmada' && !passado ? planejamentos.get(g.id) : undefined;
       return (
         <div {...alvoProps} className={base}>
           <button
@@ -146,7 +169,7 @@ export default function Agenda() {
               setArrastando(null);
               setAlvo(null);
             }}
-            onClick={() => setAberta(g)}
+            onClick={() => (leitura ? setVendo(g) : setAberta(g))}
             className={`flex h-full min-h-[104px] w-full flex-col gap-1 rounded-xl border border-linha border-l-4 bg-superficie p-2.5 text-left hover:bg-superficie2 cursor-pointer ${corBorda} ${arrastando === g.id ? 'opacity-40' : ''} ${arrastavel ? 'active:cursor-grabbing' : ''}`}
           >
             <span className="flex w-full items-start justify-between gap-1">
@@ -156,6 +179,7 @@ export default function Agenda() {
             <span className="text-xs text-apagado">{c?.nome_contato}</span>
             {g.status === 'realizada' && <span className="text-xs font-semibold text-verde-tinta">Realizada</span>}
             {g.status === 'nao_realizada' && <span className="text-xs font-semibold text-vermelho-tinta">Não realizada</span>}
+            {pl && <SituacaoPlanejamento pl={pl} hoje={hoje} />}
             {pedidos > 0 && (
               <span className="mt-auto text-xs font-semibold text-ambar-tinta">
                 {pedidos} {pedidos === 1 ? 'pedido' : 'pedidos'} para este horário
@@ -168,8 +192,8 @@ export default function Agenda() {
 
     return (
       <div {...alvoProps} className={`${base} flex flex-col border border-dashed border-linha p-1.5`}>
-        {passado ? (
-          <span className="m-auto text-xs text-apagado">Sem gravação</span>
+        {passado || leitura ? (
+          <span className="m-auto text-xs text-apagado">{passado ? 'Sem gravação' : 'Livre'}</span>
         ) : (
           <button
             onClick={() => setNova({ slot })}
@@ -194,11 +218,17 @@ export default function Agenda() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="titulo text-3xl font-bold">Agenda</h1>
-          <p className="mt-1 text-apagado">Arraste uma gravação para outro horário para remarcar. Clique para ver detalhes.</p>
+          <p className="mt-1 text-apagado">
+            {leitura
+              ? 'Gravações confirmadas da semana. Clique numa gravação para ver os detalhes e o planejamento.'
+              : 'Arraste uma gravação para outro horário para remarcar. Clique para ver detalhes.'}
+          </p>
         </div>
-        <Botao icone={<Plus className="h-4 w-4" />} onClick={() => setNova({ slot: null })}>
-          Nova gravação
-        </Botao>
+        {!leitura && (
+          <Botao icone={<Plus className="h-4 w-4" />} onClick={() => setNova({ slot: null })}>
+            Nova gravação
+          </Botao>
+        )}
       </div>
 
       <div className="mt-6 flex flex-wrap items-center gap-2">
@@ -269,8 +299,25 @@ export default function Agenda() {
         </div>
       </div>
 
-      <GravacaoModal gravacao={aberta} aoFechar={() => setAberta(null)} aoMudar={carregar} />
-      <NovaGravacaoModal aberto={!!nova} slotInicial={nova?.slot} aoFechar={() => setNova(null)} aoSalvar={carregar} />
+      <GravacaoModal
+        gravacao={aberta}
+        planejamento={aberta ? planejamentos.get(aberta.id) : undefined}
+        aoFechar={() => setAberta(null)}
+        aoMudar={carregar}
+      />
+      <NovaGravacaoModal
+        aberto={!!nova}
+        slotInicial={nova?.slot}
+        aoFechar={() => setNova(null)}
+        aoSalvar={carregar}
+        aoAgendado={setConfirmada}
+      />
+      <ModalConfirmada dados={confirmada} aoFechar={() => setConfirmada(null)} />
+      <GravacaoLeituraModal
+        gravacao={vendo}
+        planejamento={vendo ? planejamentos.get(vendo.id) : undefined}
+        aoFechar={() => setVendo(null)}
+      />
       {modalTroca}
     </div>
   );
@@ -299,5 +346,97 @@ function Legenda({ cor, texto }: { cor: string; texto: string }) {
       <span className={`h-2.5 w-2.5 rounded-sm ${cor}`} aria-hidden />
       {texto}
     </span>
+  );
+}
+
+/** Linha curta no cartão da gravação: como está o planejamento dela */
+function SituacaoPlanejamento({ pl, hoje }: { pl: PlanejamentoResumo; hoje: string }) {
+  const [texto, cor] =
+    pl.status === 'pronto'
+      ? ['Planejamento pronto', 'text-verde-tinta']
+      : pl.status === 'em_andamento'
+        ? ['Planejamento em andamento', 'text-azul-tinta']
+        : pl.prazo < hoje
+          ? ['Planejamento atrasado', 'text-vermelho-tinta']
+          : pl.prazo === hoje
+            ? ['Planejar hoje', 'text-ambar-tinta']
+            : [`Planejar até ${fmtDiaMes(pl.prazo)}`, 'text-apagado'];
+  return (
+    <span className={`flex items-center gap-1 text-xs font-semibold ${cor}`}>
+      <ClipboardList className="h-3.5 w-3.5 shrink-0" aria-hidden /> {texto}
+    </span>
+  );
+}
+
+/** Detalhes da gravação para quem só vê a agenda (sem ações de alterar) */
+function GravacaoLeituraModal({
+  gravacao,
+  planejamento,
+  aoFechar,
+}: {
+  gravacao: Gravacao | null;
+  planejamento?: PlanejamentoResumo;
+  aoFechar: () => void;
+}) {
+  const navegar = useNavigate();
+  if (!gravacao) return null;
+  const c = gravacao.clientes;
+  return (
+    <Modal
+      aberto
+      aoFechar={aoFechar}
+      titulo={c?.empresa ?? 'Gravação'}
+      rodape={
+        <>
+          <Botao variante="secundario" onClick={aoFechar}>
+            Fechar
+          </Botao>
+          {planejamento && (
+            <Botao icone={<ClipboardList className="h-4 w-4" />} onClick={() => navegar(`/painel?p=${planejamento.id}`)}>
+              Abrir planejamento
+            </Botao>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Selo tipo={c?.tipo === 'novo' ? 'novo' : 'recorrente'}>{c?.tipo === 'novo' ? 'Cliente novo' : 'Recorrente'}</Selo>
+          {gravacao.status === 'realizada' && <Selo tipo="sucesso">Realizada</Selo>}
+          {gravacao.status === 'nao_realizada' && <Selo tipo="erro">Não realizada</Selo>}
+        </div>
+        <ResumoHorario data={gravacao.data} periodo={gravacao.periodo} tamanho="g" />
+        <dl className="grid gap-3 rounded-lg bg-superficie2 p-4 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="text-apagado">Contato</dt>
+            <dd className="font-medium">{c?.nome_contato}</dd>
+          </div>
+          <div>
+            <dt className="text-apagado">Local</dt>
+            <dd className="font-medium">
+              {gravacao.local_tipo === 'cliente'
+                ? `No local do cliente${gravacao.endereco ? `: ${gravacao.endereco}` : ''}`
+                : 'No estúdio da G7'}
+            </dd>
+          </div>
+        </dl>
+        {gravacao.observacoes && (
+          <div>
+            <p className="text-sm font-semibold">Observações do cliente</p>
+            <p className="mt-1 whitespace-pre-line text-sm text-apagado">{gravacao.observacoes}</p>
+          </div>
+        )}
+        {gravacao.anexo_path && (
+          <button
+            onClick={() => gravacao.anexo_path && abrirAnexo(gravacao.anexo_path)}
+            className="flex w-full items-center gap-2 rounded-lg border border-linha p-3 text-left text-sm hover:border-azul cursor-pointer"
+          >
+            <Paperclip className="h-4 w-4 shrink-0 text-azul" aria-hidden />
+            <span className="truncate font-medium">{gravacao.anexo_nome ?? 'Arquivo do cliente'}</span>
+          </button>
+        )}
+        {planejamento && <SituacaoPlanejamento pl={planejamento} hoje={hojeBR()} />}
+      </div>
+    </Modal>
   );
 }

@@ -1,33 +1,48 @@
 import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { Ban, CalendarDays, CalendarRange, Inbox, LogOut, Settings, Users } from 'lucide-react';
+import { Ban, CalendarDays, CalendarRange, ClipboardList, Inbox, LogOut, Settings, Users } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTempoReal } from '../../lib/dados';
+import { hojeBR } from '../../lib/datas';
 import { prepararSom, removerInscricao, renovarInscricao, tocarSom } from '../../lib/aparelho';
 import { IconeNotificacoes, ModalAparelho, useNotificacoes } from '../../components/Aparelho';
 import { Marca } from '../../components/comuns';
 import { useToast } from '../../components/ui';
 
 export default function PainelLayout() {
-  const { nomeEquipe, sair } = useAuth();
+  const { nomeEquipe, sair, papel } = useAuth();
+  const ehAdmin = papel === 'admin';
   const { mostrar } = useToast();
   const [pendencias, setPendencias] = useState(0);
+  const [aPlanejar, setAPlanejar] = useState(0);
   const [aparelhoAberto, setAparelhoAberto] = useState(false);
   const { estado, setEstado } = useNotificacoes();
 
   const contar = useCallback(async () => {
-    const [s, p] = await Promise.all([
+    const planejar = supabase
+      .from('planejamentos')
+      .select('id', { count: 'exact', head: true })
+      .in('status', ['a_fazer', 'em_andamento'])
+      .gte('data', hojeBR());
+    if (!ehAdmin) {
+      const { count } = await planejar;
+      setAPlanejar(count ?? 0);
+      return;
+    }
+    const [s, p, pl] = await Promise.all([
       supabase.from('solicitacoes').select('id', { count: 'exact', head: true }).eq('status', 'pendente'),
       supabase.from('pedidos_alteracao').select('id', { count: 'exact', head: true }).eq('status', 'pendente'),
+      planejar,
     ]);
     setPendencias((s.count ?? 0) + (p.count ?? 0));
-  }, []);
+    setAPlanejar(pl.count ?? 0);
+  }, [ehAdmin]);
 
   useEffect(() => {
     contar();
   }, [contar]);
-  useTempoReal(['solicitacoes', 'pedidos_alteracao'], contar);
+  useTempoReal(ehAdmin ? ['solicitacoes', 'pedidos_alteracao', 'planejamentos'] : ['planejamentos'], contar);
 
   // Aviso na tela (com som) quando chega pedido novo
   const avisar = useCallback(
@@ -48,7 +63,28 @@ export default function PainelLayout() {
     [mostrar],
   );
 
+  // Quem planeja: aviso na tela (com som) quando chega gravação nova para planejar
   useEffect(() => {
+    if (ehAdmin) return;
+    const canal = supabase
+      .channel(`avisos-planejamento-${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'planejamentos' }, async (p) => {
+        const { data } = await supabase
+          .from('clientes')
+          .select('empresa')
+          .eq('id', (p.new as { cliente_id?: string }).cliente_id ?? '')
+          .maybeSingle();
+        tocarSom();
+        mostrar(`Nova gravação para planejar: ${(data as { empresa: string } | null)?.empresa ?? 'cliente'}`);
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(canal);
+    };
+  }, [ehAdmin, mostrar]);
+
+  useEffect(() => {
+    if (!ehAdmin) return;
     const canal = supabase
       .channel(`avisos-equipe-${Math.random().toString(36).slice(2)}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'solicitacoes' }, (p) =>
@@ -61,7 +97,7 @@ export default function PainelLayout() {
     return () => {
       supabase.removeChannel(canal);
     };
-  }, [avisar]);
+  }, [avisar, ehAdmin]);
 
   useEffect(() => {
     renovarInscricao();
@@ -75,14 +111,20 @@ export default function PainelLayout() {
     await sair();
   };
 
-  const itens = [
-    { para: '/painel', fim: true, texto: 'Solicitações', Icone: Inbox, contador: pendencias },
-    { para: '/painel/agenda', texto: 'Agenda', Icone: CalendarDays },
-    { para: '/painel/janelas', texto: 'Janelas', Icone: CalendarRange },
-    { para: '/painel/clientes', texto: 'Clientes', Icone: Users },
-    { para: '/painel/bloqueios', texto: 'Bloqueios', Icone: Ban },
-    { para: '/painel/configuracoes', texto: 'Equipe e ajustes', Icone: Settings },
-  ];
+  const itens: { para: string; fim?: boolean; texto: string; Icone: typeof Inbox; contador?: number }[] = ehAdmin
+    ? [
+        { para: '/painel', fim: true, texto: 'Solicitações', Icone: Inbox, contador: pendencias },
+        { para: '/painel/agenda', texto: 'Agenda', Icone: CalendarDays },
+        { para: '/painel/planejamento', texto: 'Planejamento', Icone: ClipboardList, contador: aPlanejar },
+        { para: '/painel/janelas', texto: 'Janelas', Icone: CalendarRange },
+        { para: '/painel/clientes', texto: 'Clientes', Icone: Users },
+        { para: '/painel/bloqueios', texto: 'Bloqueios', Icone: Ban },
+        { para: '/painel/configuracoes', texto: 'Equipe e ajustes', Icone: Settings },
+      ]
+    : [
+        { para: '/painel', fim: true, texto: 'Planejamento', Icone: ClipboardList, contador: aPlanejar },
+        { para: '/painel/agenda', texto: 'Agenda', Icone: CalendarDays },
+      ];
 
   const classeLink = ({ isActive }: { isActive: boolean }) =>
     `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap ${
@@ -106,7 +148,7 @@ export default function PainelLayout() {
     <div className="min-h-screen lg:flex">
       <aside className="sticky top-0 z-30 border-b border-linha bg-superficie lg:h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
         <div className="flex items-center justify-between px-4 py-3 lg:block lg:px-5 lg:py-6">
-          <Marca subtitulo="Painel da equipe" />
+          <Marca subtitulo={ehAdmin ? 'Painel da equipe' : 'Planejamento das gravações'} />
           <div className="flex items-center gap-1 lg:hidden">
             {botaoNotificacoes}
             <button
@@ -160,6 +202,7 @@ export default function PainelLayout() {
         aoFechar={() => setAparelhoAberto(false)}
         estado={estado}
         aoMudarEstado={setEstado}
+        planejamento={!ehAdmin}
       />
     </div>
   );

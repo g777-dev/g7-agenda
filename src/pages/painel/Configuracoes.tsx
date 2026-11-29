@@ -6,8 +6,8 @@ import { SENHA_PADRAO, gerarSenha, gerenciarAcesso, normalizarUsuario } from '..
 import { enviarFoto } from '../../lib/dados';
 import { CartaoApresentacao } from '../../components/Apresentacao';
 import { useAuth } from '../../contexts/AuthContext';
-import type { Apresentacao, MembroEquipe } from '../../lib/tipos';
-import { AreaTexto, Aviso, Botao, Campo, Cartao, Carregando, Entrada, Modal, useToast } from '../../components/ui';
+import type { Apresentacao, MembroEquipe, PapelEquipe } from '../../lib/tipos';
+import { AreaTexto, Aviso, Botao, Campo, Cartao, Carregando, Entrada, Modal, useToast, Selecao } from '../../components/ui';
 
 const APRESENTACAO_VAZIA: Apresentacao = {
   apresentacao_ativa: true,
@@ -26,6 +26,9 @@ export default function Configuracoes() {
   const [usuario, setUsuario] = useState('');
   const [senha, setSenha] = useState(gerarSenha());
   const [criando, setCriando] = useState(false);
+  const [papelNovo, setPapelNovo] = useState<PapelEquipe>('admin');
+  const [prazoDias, setPrazoDias] = useState('2');
+  const [salvandoPrazo, setSalvandoPrazo] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [removendo, setRemovendo] = useState<string | null>(null);
   const [criado, setCriado] = useState<{ nome: string; usuario: string; senha: string } | null>(null);
@@ -42,13 +45,14 @@ export default function Configuracoes() {
       supabase.from('equipe').select('*').order('nome'),
       supabase
         .from('configuracoes')
-        .select('whatsapp_equipe, apresentacao_ativa, apresentacao_nome, apresentacao_cargo, apresentacao_texto, apresentacao_foto')
+        .select('whatsapp_equipe, planejamento_dias_antes, apresentacao_ativa, apresentacao_nome, apresentacao_cargo, apresentacao_texto, apresentacao_foto')
         .eq('id', 1)
         .maybeSingle(),
     ]);
     setEquipe((e.data as MembroEquipe[] | null) ?? []);
-    const conf = c.data as ({ whatsapp_equipe: string | null } & Apresentacao) | null;
+    const conf = c.data as ({ whatsapp_equipe: string | null; planejamento_dias_antes: number | null } & Apresentacao) | null;
     setWhats(conf?.whatsapp_equipe ?? '');
+    setPrazoDias(String(conf?.planejamento_dias_antes ?? 2));
     if (conf) {
       setApres({
         apresentacao_ativa: conf.apresentacao_ativa,
@@ -68,11 +72,12 @@ export default function Configuracoes() {
     setErro(null);
     if (!nome.trim() || !usuario.trim()) return setErro('Preencha nome e usuário.');
     setCriando(true);
-    const r = await gerenciarAcesso({ acao: 'criar_equipe', nome: nome.trim(), usuario, senha });
+    const r = await gerenciarAcesso({ acao: 'criar_equipe', nome: nome.trim(), usuario, senha, papel: papelNovo });
     setCriando(false);
     if (r.error) return setErro(r.error);
     setCriado({ nome: nome.trim(), usuario, senha });
     setNome('');
+    setPapelNovo('admin');
     setUsuario('');
     setSenha(gerarSenha());
     carregar();
@@ -96,6 +101,16 @@ export default function Configuracoes() {
     setSalvandoWhats(false);
     if (error) return mostrar(mensagemErro(error), 'erro');
     mostrar('WhatsApp de contato salvo.');
+  };
+
+  const salvarPrazo = async () => {
+    const n = Number(prazoDias);
+    if (!Number.isInteger(n) || n < 0 || n > 10) return mostrar('Use um número de 0 a 10.', 'erro');
+    setSalvandoPrazo(true);
+    const { error } = await supabase.from('configuracoes').upsert({ id: 1, planejamento_dias_antes: n }, { onConflict: 'id' });
+    setSalvandoPrazo(false);
+    if (error) return mostrar(mensagemErro(error), 'erro');
+    mostrar('Prazo salvo. Os planejamentos em aberto foram recalculados.');
   };
 
   const salvarApresentacao = async () => {
@@ -133,7 +148,8 @@ export default function Configuracoes() {
       <div>
         <h1 className="titulo text-3xl font-bold">Equipe e ajustes</h1>
         <p className="mt-1 text-apagado">
-          Quem está na equipe tem acesso total ao painel: aprova, agenda, remarca e cancela gravações de qualquer cliente.
+          Com acesso total, a pessoa aprova, agenda, remarca e cancela gravações de qualquer cliente. Com acesso de
+          planejamento, ela só vê a agenda e planeja as gravações confirmadas.
         </p>
       </div>
 
@@ -146,7 +162,9 @@ export default function Configuracoes() {
                 <p className="font-semibold">
                   {m.nome} {m.email === meuEmail && <span className="text-xs font-normal text-apagado">(você)</span>}
                 </p>
-                <p className="numeros text-sm text-apagado">{m.usuario}</p>
+                <p className="text-sm text-apagado">
+                  <span className="numeros">{m.usuario}</span>, {m.papel === 'planejamento' ? 'planejamento' : 'acesso total'}
+                </p>
               </div>
               <div className="flex gap-1">
               <Botao variante="fantasma" tamanho="p" icone={<Pencil className="h-4 w-4" />} onClick={() => setEditandoMembro(m)}>
@@ -198,6 +216,14 @@ export default function Configuracoes() {
                   Padrão
                 </Botao>
               </div>
+            </Campo>
+          </div>
+          <div className="mt-4 max-w-md">
+            <Campo rotulo="Acesso" htmlFor="eq-papel">
+              <Selecao id="eq-papel" value={papelNovo} onChange={(e) => setPapelNovo(e.target.value as PapelEquipe)}>
+                <option value="admin">Acesso total (aprova, agenda e altera gravações)</option>
+                <option value="planejamento">Planejamento (vê a agenda e planeja as gravações)</option>
+              </Selecao>
             </Campo>
           </div>
           {erro && (
@@ -296,6 +322,33 @@ export default function Configuracoes() {
       </Cartao>
 
       <Cartao className="p-5">
+        <h2 className="titulo text-xl font-bold">Prazo do planejamento</h2>
+        <p className="mt-1 text-sm text-apagado">
+          Quantos dias úteis antes da gravação o planejamento precisa estar pronto. Vale para os planejamentos em aberto e
+          para os próximos.
+        </p>
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="w-full sm:w-48">
+            <Campo rotulo="Dias úteis antes" htmlFor="prazo-dias">
+              <Entrada
+                id="prazo-dias"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={10}
+                value={prazoDias}
+                onChange={(e) => setPrazoDias(e.target.value)}
+                className="numeros"
+              />
+            </Campo>
+          </div>
+          <Botao onClick={salvarPrazo} carregando={salvandoPrazo}>
+            Salvar
+          </Botao>
+        </div>
+      </Cartao>
+
+      <Cartao className="p-5">
         <h2 className="titulo text-xl font-bold">WhatsApp de contato da equipe</h2>
         <p className="mt-1 text-sm text-apagado">
           Aparece no botão "Falar com a equipe" quando o cliente perde o prazo de 48 horas para cancelar ou remarcar.
@@ -330,12 +383,14 @@ function MembroModal({
   const [nome, setNome] = useState('');
   const [usuario, setUsuario] = useState('');
   const [senha, setSenha] = useState('');
+  const [papel, setPapel] = useState<PapelEquipe>('admin');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
     if (!membro) return;
     setNome(membro.nome);
+    setPapel(membro.papel ?? 'admin');
     setUsuario(membro.usuario ?? '');
     setSenha('');
     setErro(null);
@@ -347,7 +402,14 @@ function MembroModal({
     setErro(null);
     if (!nome.trim()) return setErro('Preencha o nome.');
     setSalvando(true);
-    const r = await gerenciarAcesso({ acao: 'editar_equipe', email: membro.email, nome: nome.trim(), usuario, senha: senha.trim() });
+    const r = await gerenciarAcesso({
+      acao: 'editar_equipe',
+      email: membro.email,
+      nome: nome.trim(),
+      usuario,
+      senha: senha.trim(),
+      papel,
+    });
     setSalvando(false);
     if (r.error) return setErro(r.error);
     mostrar('Alterações salvas.');
@@ -383,6 +445,12 @@ function MembroModal({
             onChange={(e) => setUsuario(normalizarUsuario(e.target.value))}
             className="numeros"
           />
+        </Campo>
+        <Campo rotulo="Acesso" htmlFor="mb-papel">
+          <Selecao id="mb-papel" value={papel} onChange={(e) => setPapel(e.target.value as PapelEquipe)}>
+            <option value="admin">Acesso total (aprova, agenda e altera gravações)</option>
+            <option value="planejamento">Planejamento (vê a agenda e planeja as gravações)</option>
+          </Selecao>
         </Campo>
         <Campo rotulo="Nova senha" htmlFor="mb-senha" dica="Deixe vazio para manter a senha atual.">
           <div className="flex gap-2">

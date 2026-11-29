@@ -1,7 +1,8 @@
 export type Periodo = 'manha' | 'tarde';
 export type TipoCliente = 'novo' | 'recorrente';
 export type LocalTipo = 'estudio' | 'cliente';
-export type Papel = 'admin' | 'cliente';
+/** admin: acesso total ao painel. planejamento: vê a agenda e planeja as gravações. */
+export type Papel = 'admin' | 'planejamento' | 'cliente';
 
 export type StatusGravacao = 'confirmada' | 'realizada' | 'nao_realizada' | 'cancelada';
 export type StatusSolicitacao = 'pendente' | 'aprovada' | 'recusada' | 'cancelada';
@@ -91,11 +92,14 @@ export interface Bloqueio {
   created_at: string;
 }
 
+export type PapelEquipe = 'admin' | 'planejamento';
+
 export interface MembroEquipe {
   email: string;
   nome: string;
   created_at: string;
   usuario: string | null;
+  papel: PapelEquipe;
 }
 
 /** Mês de agenda aberto para clientes recorrentes. `mes` no formato "AAAA-MM". */
@@ -116,6 +120,7 @@ export interface Configuracao {
   apresentacao_cargo: string | null;
   apresentacao_texto: string | null;
   apresentacao_foto: string | null;
+  planejamento_dias_antes: number;
 }
 
 /** Apresentação da videomaker mostrada ao cliente quando ele entra no sistema. */
@@ -136,3 +141,60 @@ export interface Slot {
   data: string;
   periodo: Periodo;
 }
+
+// ---------- Planejamento das gravações ----------
+
+export type StatusPlanejamento = 'a_fazer' | 'em_andamento' | 'pronto' | 'cancelado';
+export type StatusProposta = 'gerando' | 'pronta' | 'erro';
+
+/** Um vídeo da proposta feita pela IA */
+export interface VideoProposta {
+  titulo: string;
+  objetivo: string;
+  formato: string;
+  gancho: string;
+  roteiro: string[];
+  takes: string[];
+  cta: string;
+  legenda: string;
+}
+
+/** Proposta de planejamento da sessão, feita pela IA */
+export interface Proposta {
+  resumo: string;
+  foco: string;
+  videos: VideoProposta[];
+  cronograma: string[];
+  takes_extras: string[];
+  preparar: string[];
+  perguntas_para_o_cliente: string[];
+}
+
+export interface Planejamento {
+  id: string;
+  gravacao_id: string | null;
+  cliente_id: string;
+  data: string;
+  periodo: Periodo;
+  prazo: string;
+  status: StatusPlanejamento;
+  proposta: Proposta | null;
+  proposta_status: StatusProposta;
+  proposta_erro: string | null;
+  proposta_pedida_em: string | null;
+  proposta_gerada_em: string | null;
+  proposta_instrucao: string | null;
+  proposta_versao: number;
+  link: string | null;
+  anotacoes: string | null;
+  ultima_alteracao: string | null;
+  concluido_por: string | null;
+  concluido_em: string | null;
+  created_at: string;
+  updated_at: string;
+  clientes?: Cliente | null;
+  gravacoes?: Gravacao | null;
+}
+
+/** Só o que a agenda precisa para mostrar a situação do planejamento de cada gravação */
+export type PlanejamentoResumo = Pick<Planejamento, 'id' | 'gravacao_id' | 'status' | 'prazo' | 'proposta_status'>;

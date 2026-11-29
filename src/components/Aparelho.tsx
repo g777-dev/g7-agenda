@@ -79,11 +79,13 @@ export function useNotificacoes() {
 }
 
 /** Janela "Notificações e app" do painel da equipe */
-export function ModalAparelho({ aberto, aoFechar, estado, aoMudarEstado }: {
+export function ModalAparelho({ aberto, aoFechar, estado, aoMudarEstado, planejamento = false }: {
   aberto: boolean;
   aoFechar: () => void;
   estado: EstadoNotificacoes | null;
   aoMudarEstado: (estado: EstadoNotificacoes) => void;
+  /** Quem planeja recebe aviso de gravação marcada, remarcada ou cancelada */
+  planejamento?: boolean;
 }) {
   const { mostrar } = useToast();
   const { instalado, podeInstalar, ios, instalar } = useInstalacao();
@@ -122,10 +124,12 @@ export function ModalAparelho({ aberto, aoFechar, estado, aoMudarEstado }: {
       <div className="space-y-6">
         <section>
           <h3 className="flex items-center gap-2 font-semibold">
-            <BellRing className="h-4 w-4 text-azul" aria-hidden /> Aviso de novo pedido
+            <BellRing className="h-4 w-4 text-azul" aria-hidden /> {planejamento ? 'Aviso de gravação marcada' : 'Aviso de novo pedido'}
           </h3>
           <p className="mt-1 text-sm text-apagado">
-            Quando um cliente pedir horário ou pedir para cancelar ou remarcar, este aparelho toca e mostra quem foi.
+            {planejamento
+              ? 'Quando uma gravação for confirmada, remarcada ou cancelada, este aparelho toca e mostra qual foi.'
+              : 'Quando um cliente pedir horário ou pedir para cancelar ou remarcar, este aparelho toca e mostra quem foi.'}
           </p>
           <div className="mt-3 space-y-3">
             {estado === 'ativo' && (

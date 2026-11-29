@@ -54,6 +54,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setPapel('admin');
       setNomeEquipe(membro?.nome ?? email);
       setCliente(null);
+    } else if (lista.includes('planejamento')) {
+      // Quem planeja não lê a tabela da equipe: o nome vem da função do banco
+      const { data: nome } = await supabase.rpc('nome_usuario_atual');
+      setPapel('planejamento');
+      setNomeEquipe((nome as string | null) ?? email);
+      setCliente(null);
     } else if (lista.includes('cliente')) {
       const { data: c } = await supabase.from('clientes').select('*').eq('user_id', usuarioId).maybeSingle();
       setPapel(c && c.ativo ? 'cliente' : null);

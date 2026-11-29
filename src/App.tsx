@@ -15,6 +15,7 @@ import Janelas from './pages/painel/Janelas';
 import Clientes from './pages/painel/Clientes';
 import Bloqueios from './pages/painel/Bloqueios';
 import Configuracoes from './pages/painel/Configuracoes';
+import Planejamentos from './pages/painel/Planejamentos';
 
 function SemAcesso() {
   const { sair } = useAuth();
@@ -30,14 +31,30 @@ function SemAcesso() {
   );
 }
 
-function Protegida({ papel, children }: { papel: Papel; children: ReactNode }) {
+/** Tela inicial de cada papel */
+const inicioDo = (papel: Papel) => (papel === 'cliente' ? '/' : '/painel');
+
+function Protegida({ papeis, children }: { papeis: Papel[]; children: ReactNode }) {
   const { sessao, papel: atual, carregando } = useAuth();
   const local = useLocation();
   if (carregando) return <Carregando />;
-  if (!sessao) return <Navigate to={`/login?voltar=${encodeURIComponent(local.pathname)}`} replace />;
+  if (!sessao) return <Navigate to={`/login?voltar=${encodeURIComponent(local.pathname + local.search)}`} replace />;
   if (!atual) return <SemAcesso />;
-  if (atual !== papel) return <Navigate to={atual === 'admin' ? '/painel' : '/'} replace />;
+  if (!papeis.includes(atual)) return <Navigate to={inicioDo(atual)} replace />;
   return <>{children}</>;
+}
+
+/** Páginas do painel que só quem tem acesso total abre */
+function SoAdmin({ children }: { children: ReactNode }) {
+  const { papel } = useAuth();
+  if (papel !== 'admin') return <Navigate to="/painel" replace />;
+  return <>{children}</>;
+}
+
+/** Início do painel: solicitações para a equipe, planejamentos para quem planeja */
+function InicioPainel() {
+  const { papel } = useAuth();
+  return papel === 'planejamento' ? <Planejamentos /> : <Solicitacoes />;
 }
 
 function RotaLogin() {
@@ -48,7 +65,8 @@ function RotaLogin() {
     // Cliente que abriu o link de agendamento antes de entrar volta para ele
     const voltar = parametros.get('voltar');
     if (papel === 'cliente' && voltar?.startsWith('/agendar')) return <Navigate to={voltar} replace />;
-    return <Navigate to={papel === 'admin' ? '/painel' : '/'} replace />;
+    if (papel !== 'cliente' && voltar?.startsWith('/painel')) return <Navigate to={voltar} replace />;
+    return <Navigate to={inicioDo(papel)} replace />;
   }
   if (sessao && !papel) return <SemAcesso />;
   return <Login />;
@@ -59,17 +77,18 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<RotaLogin />} />
       <Route path="/entrar-g7" element={<EntrarG7 />} />
-      <Route path="/" element={<Protegida papel="cliente"><ClienteInicio /></Protegida>} />
-      <Route path="/agendar" element={<Protegida papel="cliente"><Solicitar /></Protegida>} />
-      <Route path="/agendar/:mes" element={<Protegida papel="cliente"><Solicitar /></Protegida>} />
+      <Route path="/" element={<Protegida papeis={['cliente']}><ClienteInicio /></Protegida>} />
+      <Route path="/agendar" element={<Protegida papeis={['cliente']}><Solicitar /></Protegida>} />
+      <Route path="/agendar/:mes" element={<Protegida papeis={['cliente']}><Solicitar /></Protegida>} />
       <Route path="/solicitar" element={<Navigate to="/agendar" replace />} />
-      <Route path="/painel" element={<Protegida papel="admin"><PainelLayout /></Protegida>}>
-        <Route index element={<Solicitacoes />} />
+      <Route path="/painel" element={<Protegida papeis={['admin', 'planejamento']}><PainelLayout /></Protegida>}>
+        <Route index element={<InicioPainel />} />
         <Route path="agenda" element={<Agenda />} />
-        <Route path="janelas" element={<Janelas />} />
-        <Route path="clientes" element={<Clientes />} />
-        <Route path="bloqueios" element={<Bloqueios />} />
-        <Route path="configuracoes" element={<Configuracoes />} />
+        <Route path="planejamento" element={<Planejamentos />} />
+        <Route path="janelas" element={<SoAdmin><Janelas /></SoAdmin>} />
+        <Route path="clientes" element={<SoAdmin><Clientes /></SoAdmin>} />
+        <Route path="bloqueios" element={<SoAdmin><Bloqueios /></SoAdmin>} />
+        <Route path="configuracoes" element={<SoAdmin><Configuracoes /></SoAdmin>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

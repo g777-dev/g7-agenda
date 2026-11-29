@@ -1,24 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Ban, CalendarClock, CircleCheck, CircleX, Copy, History, Paperclip, Pencil, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Ban, CalendarClock, CircleCheck, CircleX, ClipboardList, History, Paperclip, Pencil, Trash2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { mensagemErro } from '../../lib/erros';
 import { useBloqueios } from '../../lib/dados';
 import { fmtData, fmtSlot, hojeBR, janelaClienteNovo, somarDias } from '../../lib/datas';
 import { abrirAnexo } from '../../lib/anexos';
-import { copiarTexto } from '../../lib/acesso';
-import type { Cliente, Gravacao, LocalTipo, Periodo, Slot, StatusGravacao } from '../../lib/tipos';
+import type { Cliente, Gravacao, LocalTipo, Periodo, PlanejamentoResumo, Slot, StatusGravacao } from '../../lib/tipos';
+import { mensagemConfirmacao, type DadosConfirmacao } from '../../lib/mensagens';
 import { AreaTexto, Aviso, Botao, Campo, Entrada, Modal, Selecao, Selo, useToast } from '../ui';
 import { ResumoHorario } from '../comuns';
 import { EscolherHorarioModal, ModalMotivo, useConflito, useMover } from './acoes';
+import { CaixaMensagem } from './Mensagens';
 
 // ---------- Detalhes de uma gravação (painel) ----------
 
 export function GravacaoModal({
   gravacao,
+  planejamento,
   aoFechar,
   aoMudar,
 }: {
   gravacao: Gravacao | null;
+  /** Planejamento da gravação, para mostrar como está */
+  planejamento?: PlanejamentoResumo;
   aoFechar: () => void;
   aoMudar: () => void;
 }) {
@@ -174,6 +179,36 @@ export function GravacaoModal({
             </button>
           )}
 
+          {confirmada && gravacao.data >= hojeBR() && (
+            <CaixaMensagem
+              titulo="Mensagem de confirmação"
+              texto={mensagemConfirmacao({
+                nome_contato: cliente?.nome_contato,
+                data: gravacao.data,
+                periodo: gravacao.periodo,
+                local_tipo: gravacao.local_tipo,
+                endereco: gravacao.endereco,
+              })}
+            />
+          )}
+
+          {planejamento && confirmada && (
+            <Link
+              to={`/painel/planejamento?p=${planejamento.id}`}
+              className="flex items-center gap-2 rounded-lg border border-linha p-3 text-sm hover:border-azul"
+            >
+              <ClipboardList className="h-4 w-4 shrink-0 text-azul" aria-hidden />
+              <span className="font-medium">
+                {planejamento.status === 'pronto'
+                  ? 'Planejamento pronto'
+                  : planejamento.status === 'em_andamento'
+                    ? 'Planejamento em andamento'
+                    : 'Planejamento a fazer'}
+              </span>
+              <span className="ml-auto text-xs text-azul-tinta">Abrir</span>
+            </Link>
+          )}
+
           {gravacao.motivo_nao_realizada && (
             <Aviso tipo="erro" titulo="Motivo de não ter sido realizada">
               {gravacao.motivo_nao_realizada}
@@ -184,23 +219,6 @@ export function GravacaoModal({
               {gravacao.motivo_cancelamento}
             </Aviso>
           )}
-          {confirmada && (
-            <div className="rounded-lg border border-azul/50 bg-azul-suave/30 p-3">
-              <div className="flex items-start justify-between gap-3">
-                <p className="whitespace-pre-line text-sm">{mensagemConfirmacao(gravacao)}</p>
-                <Botao
-                  tamanho="p"
-                  icone={<Copy className="h-4 w-4" />}
-                  onClick={() =>
-                    copiarTexto(mensagemConfirmacao(gravacao), mostrar, 'Mensagem copiada. É só colar no grupo.')
-                  }
-                >
-                  Copiar
-                </Botao>
-              </div>
-            </div>
-          )}
-
           {gravacao.ultima_alteracao && (
             <p className="flex items-center gap-1.5 text-xs text-apagado">
               <History className="h-3.5 w-3.5" aria-hidden /> {gravacao.ultima_alteracao}
@@ -276,16 +294,6 @@ export function GravacaoModal({
       </Modal>
     </>
   );
-}
-
-/** Mensagem curta (2 linhas) para mandar no grupo do cliente depois que a gravação é marcada. */
-function mensagemConfirmacao(g: Gravacao): string {
-  const nome = g.clientes?.nome_contato?.trim().split(' ')[0];
-  const quando = fmtSlot(g.data, g.periodo);
-  return [
-    `Olá${nome ? `, ${nome}` : ''}! Obrigado por marcar sua gravação com a G7 Soluções Digitais 🎬`,
-    `Ficou confirmada para ${quando}. Qualquer dúvida, estou à disposição!`,
-  ].join('\n');
 }
 
 // ---------- Editar qualquer campo de uma gravação (data, período, local, status...) ----------
@@ -394,11 +402,14 @@ export function NovaGravacaoModal({
   slotInicial,
   aoFechar,
   aoSalvar,
+  aoAgendado,
 }: {
   aberto: boolean;
   slotInicial?: Slot | null;
   aoFechar: () => void;
   aoSalvar: () => void;
+  /** Recebe os dados da gravação agendada, para abrir a mensagem de confirmação */
+  aoAgendado?: (dados: DadosConfirmacao) => void;
 }) {
   const { mostrar } = useToast();
   const conflito = useConflito();
@@ -454,9 +465,20 @@ export function NovaGravacaoModal({
         p_observacoes: observacoes,
       });
       if (error) throw error;
-      mostrar(`Gravação de ${cliente.empresa} agendada.`);
       aoSalvar();
       aoFechar();
+      if (aoAgendado) {
+        aoAgendado({
+          empresa: cliente.empresa,
+          nome_contato: cliente.nome_contato,
+          data: slot.data,
+          periodo: slot.periodo,
+          local_tipo: 'estudio',
+          endereco: null,
+        });
+      } else {
+        mostrar(`Gravação de ${cliente.empresa} agendada.`);
+      }
     });
     setSalvando(false);
   };
