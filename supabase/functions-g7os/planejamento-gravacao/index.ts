@@ -4,7 +4,8 @@
 // gravação é confirmada ou quando a social media pede outra versão.
 // Autenticação: cabeçalho x-agenda-segredo = internal_config.agenda_planejamento_secret.
 // O que faz: acha o cliente aqui no G7 OS (pelo id ou pelo nome), junta nicho e DNA, monta o
-// contexto da sessão e pede ao Claude a proposta em JSON. Não grava nada no banco do G7 OS.
+// contexto da sessão e pede ao Claude a proposta em JSON. Se o planejamento do mês (content_plans) do cliente
+// estiver aprovado, os vídeos são os Reels dele no período da gravação (até 45 dias depois). Não grava nada no banco do G7 OS.
 // Fonte também no repositório da agenda: supabase/functions-g7os/planejamento-gravacao/index.ts
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import Anthropic from 'npm:@anthropic-ai/sdk';
@@ -183,6 +184,104 @@ async function contextoDoCliente(c: ClienteG7): Promise<string[]> {
   return linhas;
 }
 
+
+/* ------------------------ planejamento do mês ------------------------- */
+
+// O planejamento mensal (G7 Social → Planejamentos) é a base do roteiro: quando a Bruna aprovou o
+// mês, a captação grava os Reels dele (e aproveita para as fotos), em vez de inventar vídeos.
+interface PostPlano {
+  data: string; // AAAA-MM-DD em que o post vai ao ar
+  dia: string;
+  funil: string;
+  formato: string;
+  titulo: string;
+  gancho: string;
+  orientacao: string;
+  tema: string;
+  data_especial: string | null;
+}
+interface BasePlano {
+  meses: string[];
+  posts: PostPlano[];
+  aguardando: string[]; // meses com planejamento ainda não aprovado (só para avisar)
+}
+
+const OFFSET_DIA: Record<string, number> = {
+  'segunda-feira': 0, 'terça-feira': 1, 'terca-feira': 1, 'quarta-feira': 2, 'quinta-feira': 3,
+  'sexta-feira': 4, 'sábado': 5, 'sabado': 5, 'domingo': 6,
+};
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+async function planejamentoAprovado(achado: ClienteG7 | null, empresa: string, dataGravacao: string, dias = 45): Promise<BasePlano | null> {
+  const { data: linhas } = await admin
+    .from('social_post_control_rows')
+    .select('id, name, client_id')
+    .eq('organization_id', ORG);
+  const nomes = [empresa, achado?.name].filter(Boolean).map((n) => normalizar(n!));
+  const ids = ((linhas ?? []) as { id: string; name: string; client_id: string | null }[])
+    .filter((r) => (achado && r.client_id === achado.id) || nomes.includes(normalizar(r.name)))
+    .map((r) => r.id);
+  if (!ids.length) return null;
+
+  const fim = somar(dataGravacao, dias);
+  const mesIni = `${dataGravacao.slice(0, 7)}-01`;
+  const { data: planos } = await admin
+    .from('content_plans')
+    .select('month, status, plan')
+    .in('row_id', ids)
+    .gte('month', mesIni)
+    .lte('month', fim)
+    .order('month');
+  const base: BasePlano = { meses: [], posts: [], aguardando: [] };
+  for (const pl of (planos ?? []) as { month: string; status: string; plan: { semanas?: { inicio?: string; tema?: string; posts?: Record<string, unknown>[] }[] } | null }[]) {
+    const nomeMes = `${MESES[Number(pl.month.slice(5, 7)) - 1]} de ${pl.month.slice(0, 4)}`;
+    if (pl.status !== 'aprovado') {
+      base.aguardando.push(nomeMes);
+      continue;
+    }
+    base.meses.push(nomeMes);
+    for (const sem of pl.plan?.semanas ?? []) {
+      if (!sem.inicio || !/^\d{4}-\d{2}-\d{2}$/.test(sem.inicio)) continue;
+      for (const x of sem.posts ?? []) {
+        const dia = String(x.dia ?? '').toLowerCase().trim();
+        const quando = somar(sem.inicio, OFFSET_DIA[dia] ?? 0);
+        if (quando < dataGravacao || quando > fim) continue;
+        base.posts.push({
+          data: quando,
+          dia,
+          funil: String(x.funil ?? ''),
+          formato: String(x.formato ?? '').toUpperCase(),
+          titulo: String(x.titulo ?? ''),
+          gancho: String(x.gancho ?? ''),
+          orientacao: String(x.orientacao ?? ''),
+          tema: String(sem.tema ?? ''),
+          data_especial: x.data_especial ? String(x.data_especial) : null,
+        });
+      }
+    }
+  }
+  base.posts.sort((a, b) => (a.data < b.data ? -1 : 1));
+  return base.meses.length || base.aguardando.length ? base : null;
+}
+
+const ehReels = (p: PostPlano) => /REELS|V[ÍI]DEO/.test(p.formato);
+const ehFoto = (p: PostPlano) => /FOTO/.test(p.formato);
+
+function textoDoPlano(b: BasePlano): string | null {
+  const reels = b.posts.filter(ehReels);
+  const fotos = b.posts.filter(ehFoto);
+  const outros = b.posts.filter((p) => !ehReels(p) && !ehFoto(p));
+  if (!reels.length && !fotos.length) return null;
+  const linha = (p: PostPlano) =>
+    `- ${p.formato} | vai ao ar ${p.dia}, ${fmt(p.data)} | ${p.funil} | semana "${p.tema}"${p.data_especial ? ` | data: ${p.data_especial}` : ''}\n  Título: ${p.titulo}\n  Gancho: ${p.gancho}\n  Orientação: ${p.orientacao}`;
+  return [
+    `PLANEJAMENTO DO MÊS APROVADO PELA SOCIAL MEDIA (${b.meses.join(' e ')}) — é a base desta captação:`,
+    reels.length ? `Reels a gravar (cada um vira um vídeo da proposta, na mesma ordem):\n${reels.map(linha).join('\n')}` : 'Nenhum Reels no período: grave as fotos abaixo e proponha poucos vídeos de apoio.',
+    fotos.length ? `Fotos do planejamento para fazer na mesma sessão (vão em takes_extras):\n${fotos.map(linha).join('\n')}` : null,
+    outros.length ? `Carrosséis do período (feitos na arte; só peça imagem se a orientação pedir foto do cliente):\n${outros.map((p) => `- ${fmt(p.data)}: ${p.titulo}`).join('\n')}` : null,
+  ].filter(Boolean).join('\n\n');
+}
+
 /* -------------------------------- prompt ------------------------------- */
 
 const SISTEMA = `Você é estrategista de conteúdo sênior da G7 Soluções Digitais, agência de marketing do Rio de Janeiro que atende negócios locais. A videomaker da G7 grava os vídeos dos clientes em sessões de cerca de 2h30 (manhã 09:30–12:00 ou tarde 14:30–17:00), no estúdio da G7 ou no local do cliente. Antes de cada sessão, a social media da G7 prepara o planejamento: o que gravar, como e em que ordem.
@@ -205,6 +304,17 @@ Regras:
 - Takes: os planos que a videomaker precisa captar para aquele vídeo.
 - Cronograma: a ordem de gravação dentro do horário da sessão, com horários, agrupando os vídeos que usam o mesmo cenário.
 
+Quando vier o PLANEJAMENTO DO MÊS APROVADO:
+- Ele manda. Cada Reels listado vira um vídeo da proposta, na mesma ordem. Não invente vídeos fora dele.
+- titulo: o formato e o título do planejamento (ex.: "REELS 1 — ANTES E DEPOIS: o óculos cansado x o novo").
+- gancho: use o gancho do planejamento (pode ajustar a fala para soar natural na câmera, sem mudar a ideia).
+- Siga a orientação do post à risca (quem aparece, cenário, transição, CTA). O seu trabalho é transformar a ideia em roteiro gravável: passos, falas, takes, CTA e legenda.
+- formato: diga também o dia em que o post vai ao ar (ex.: "Reels de 30s, vai ao ar qua 06/01").
+- Se não couber tudo nas 2h30, grave primeiro os que vão ao ar antes e diga no resumo quais ficaram para a próxima captação.
+- Se um Reels do planejamento já aparece nas gravações anteriores, pule e avise no resumo.
+- As fotos do planejamento entram em takes_extras, com o que fotografar.
+- No resumo, diga que a proposta segue o planejamento aprovado do mês.
+
 Responda APENAS com um objeto JSON válido, sem markdown e sem texto antes ou depois, com exatamente estas chaves:
 {
   "resumo": "2 ou 3 frases com a estratégia da sessão",
@@ -226,9 +336,9 @@ Responda APENAS com um objeto JSON válido, sem markdown e sem texto antes ou de
   "preparar": ["o que pedir ao cliente ou separar antes da gravação"],
   "perguntas_para_o_cliente": ["dúvidas a confirmar antes da gravação"]
 }
-Entre 4 e 6 vídeos, salvo se a instrução da social media pedir outra quantidade (máximo 10).`;
+Sem planejamento aprovado: entre 4 e 6 vídeos. Com planejamento aprovado: um vídeo por Reels listado. Em qualquer caso, a instrução da social media pode pedir outra quantidade (máximo 10).`;
 
-function montarPedido(e: Entrada, linhasCliente: string[], achado: ClienteG7 | null): string {
+function montarPedido(e: Entrada, linhasCliente: string[], achado: ClienteG7 | null, plano: string | null, avisoPlano: string | null): string {
   const g = e.gravacao;
   const horario = g.periodo === 'manha' ? 'manhã, das 09:30 às 12:00' : 'tarde, das 14:30 às 17:00';
   const local =
@@ -259,6 +369,9 @@ function montarPedido(e: Entrada, linhasCliente: string[], achado: ClienteG7 | n
     datas.length
       ? `Datas comemorativas entre a gravação e os 45 dias seguintes (as únicas que você pode usar):\n${datas.map((d) => `- ${d}`).join('\n')}`
       : 'Nenhuma data comemorativa relevante nos 45 dias após a gravação: não cite datas.',
+    plano,
+    avisoPlano,
+    '',
     e.historico?.length
       ? `Ideias já propostas em gravações anteriores (não repetir):\n${e.historico
           .map((h) => `- Gravação de ${fmt(h.data)}: ${h.videos.join('; ')}`)
@@ -415,8 +528,30 @@ Deno.serve(async (req) => {
   try {
     const achado = await acharCliente(e.cliente.g7os_client_id, e.cliente.empresa);
     const linhas = achado ? await contextoDoCliente(achado) : [];
-    const { proposta, modelo } = await gerar(montarPedido(e, linhas, achado));
-    return json({ ok: true, proposta, modelo, cliente_g7os: achado ? { id: achado.id, nome: achado.name } : null });
+    const base = await planejamentoAprovado(achado, e.cliente.empresa, e.gravacao.data).catch((err) => {
+      console.error('planejamento do mês', err);
+      return null;
+    });
+    const plano = base ? textoDoPlano(base) : null;
+    const pendentes = base?.aguardando.join(' e ');
+    const avisoPlano = !pendentes
+      ? null
+      : plano
+        ? `O planejamento de ${pendentes} ainda não foi aprovado: use só os posts aprovados acima e diga no resumo que os de ${pendentes} entram quando ele for aprovado.`
+        : `O planejamento de ${pendentes} ainda não foi aprovado pela social media: monte a proposta normalmente e diga no resumo que ela não segue o planejamento do mês porque ele ainda não foi aprovado.`;
+    const { proposta, modelo } = await gerar(montarPedido(e, linhas, achado, plano, avisoPlano));
+    const reels = plano ? base!.posts.filter(ehReels).length : 0;
+    return json({
+      ok: true,
+      proposta: {
+        ...proposta,
+        base: plano
+          ? { tipo: 'planejamento_mensal', meses: base!.meses, reels, fotos: base!.posts.filter(ehFoto).length }
+          : { tipo: 'livre', aguardando_aprovacao: base?.aguardando ?? [] },
+      },
+      modelo,
+      cliente_g7os: achado ? { id: achado.id, nome: achado.name } : null,
+    });
   } catch (err) {
     console.error('planejamento-gravacao', err);
     let msg = err instanceof Error ? err.message : String(err);
