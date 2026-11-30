@@ -5,7 +5,8 @@
 // Autenticação: cabeçalho x-agenda-segredo = internal_config.agenda_planejamento_secret.
 // O que faz: acha o cliente aqui no G7 OS (pelo id ou pelo nome), junta nicho e DNA, monta o
 // contexto da sessão e pede ao Claude a proposta em JSON. Se o planejamento do mês (content_plans) do cliente
-// estiver aprovado, os vídeos são os Reels dele no período da gravação (até 45 dias depois). Não grava nada no banco do G7 OS.
+// estiver aprovado, os vídeos são os Reels dele no período da gravação (até 45 dias depois); Reels com roteiro já aprovado
+// pela videomaker na tela /roteiros (content_scripts) entram com esse roteiro, sem reescrever. Não grava nada no banco do G7 OS.
 // Fonte também no repositório da agenda: supabase/functions-g7os/planejamento-gravacao/index.ts
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import Anthropic from 'npm:@anthropic-ai/sdk';
@@ -199,6 +200,11 @@ interface PostPlano {
   orientacao: string;
   tema: string;
   data_especial: string | null;
+  roteiro?: RoteiroAprovado | null; // roteiro que a videomaker já lapidou e aprovou no G7 OS (/roteiros)
+}
+interface RoteiroAprovado {
+  titulo: string; formato: string; observacao: string | null; gancho: string; cena_gancho: string;
+  cenas: { cena: string; falas: { quem: string | null; texto: string }[] }[]; cena_final: string | null; cta: string; legenda: string; duracao: string;
 }
 interface BasePlano {
   meses: string[];
@@ -227,13 +233,21 @@ async function planejamentoAprovado(achado: ClienteG7 | null, empresa: string, d
   const mesIni = `${dataGravacao.slice(0, 7)}-01`;
   const { data: planos } = await admin
     .from('content_plans')
-    .select('month, status, plan')
+    .select('id, month, status, plan')
     .in('row_id', ids)
     .gte('month', mesIni)
     .lte('month', fim)
     .order('month');
+  // roteiros já aprovados pela videomaker (content_scripts), por planejamento + data + formato do post
+  const aprovadosIds = ((planos ?? []) as { id: string; status: string }[]).filter((p) => p.status === 'aprovado').map((p) => p.id);
+  const { data: roteiros } = aprovadosIds.length
+    ? await admin.from('content_scripts').select('plan_id, post_date, post, script').in('plan_id', aprovadosIds).eq('status', 'aprovado')
+    : { data: [] };
+  const roteiroDe = (planId: string, data: string, formato: string) =>
+    ((roteiros ?? []) as { plan_id: string; post_date: string | null; post: { formato?: string }; script: RoteiroAprovado | null }[])
+      .find((r) => r.plan_id === planId && r.post_date === data && String(r.post?.formato ?? '').toUpperCase() === formato)?.script ?? null;
   const base: BasePlano = { meses: [], posts: [], aguardando: [] };
-  for (const pl of (planos ?? []) as { month: string; status: string; plan: { semanas?: { inicio?: string; tema?: string; posts?: Record<string, unknown>[] }[] } | null }[]) {
+  for (const pl of (planos ?? []) as { id: string; month: string; status: string; plan: { semanas?: { inicio?: string; tema?: string; posts?: Record<string, unknown>[] }[] } | null }[]) {
     const nomeMes = `${MESES[Number(pl.month.slice(5, 7)) - 1]} de ${pl.month.slice(0, 4)}`;
     if (pl.status !== 'aprovado') {
       base.aguardando.push(nomeMes);
@@ -256,12 +270,23 @@ async function planejamentoAprovado(achado: ClienteG7 | null, empresa: string, d
           orientacao: String(x.orientacao ?? ''),
           tema: String(sem.tema ?? ''),
           data_especial: x.data_especial ? String(x.data_especial) : null,
+          roteiro: roteiroDe(pl.id, quando, String(x.formato ?? '').toUpperCase()),
         });
       }
     }
   }
   base.posts.sort((a, b) => (a.data < b.data ? -1 : 1));
   return base.meses.length || base.aguardando.length ? base : null;
+}
+
+/** Roteiro aprovado no G7 OS → passos na ordem do vídeo (formato do roteiro da Agenda). */
+function roteiroEmPassos(r: RoteiroAprovado): string[] {
+  const fala = (f: { quem: string | null; texto: string }) => `${f.quem ? `${f.quem}: ` : 'Fala: '}"${f.texto.replace(/^["“]|["”]$/g, '')}"`;
+  return [
+    r.cena_gancho ? `Abertura: ${r.cena_gancho} | Gancho: "${r.gancho.replace(/^["“]|["”]$/g, '')}"` : `Gancho: "${r.gancho.replace(/^["“]|["”]$/g, '')}"`,
+    ...r.cenas.map((c, i) => `Cena ${i + 1}: ${c.cena}${c.falas.length ? ` | ${c.falas.map(fala).join(' ')}` : ''}`),
+    ...(r.cena_final ? [`Final: ${r.cena_final}`] : []),
+  ];
 }
 
 const ehReels = (p: PostPlano) => /REELS|V[ÍI]DEO/.test(p.formato);
@@ -273,7 +298,8 @@ function textoDoPlano(b: BasePlano): string | null {
   const outros = b.posts.filter((p) => !ehReels(p) && !ehFoto(p));
   if (!reels.length && !fotos.length) return null;
   const linha = (p: PostPlano) =>
-    `- ${p.formato} | vai ao ar ${p.dia}, ${fmt(p.data)} | ${p.funil} | semana "${p.tema}"${p.data_especial ? ` | data: ${p.data_especial}` : ''}\n  Título: ${p.titulo}\n  Gancho: ${p.gancho}\n  Orientação: ${p.orientacao}`;
+    `- ${p.formato} | vai ao ar ${p.dia}, ${fmt(p.data)} | ${p.funil} | semana "${p.tema}"${p.data_especial ? ` | data: ${p.data_especial}` : ''}\n  Título: ${p.titulo}\n  Gancho: ${p.gancho}\n  Orientação: ${p.orientacao}` +
+    (p.roteiro ? `\n  ROTEIRO JÁ APROVADO PELA VIDEOMAKER (use igual, não reescreva as falas; só encaixe no cronograma e nos takes):\n  ${roteiroEmPassos(p.roteiro).join('\n  ')}` : '');
   return [
     `PLANEJAMENTO DO MÊS APROVADO PELA SOCIAL MEDIA (${b.meses.join(' e ')}) — é a base desta captação:`,
     reels.length ? `Reels a gravar (cada um vira um vídeo da proposta, na mesma ordem):\n${reels.map(linha).join('\n')}` : 'Nenhum Reels no período: grave as fotos abaixo e proponha poucos vídeos de apoio.',
@@ -540,13 +566,25 @@ Deno.serve(async (req) => {
         ? `O planejamento de ${pendentes} ainda não foi aprovado: use só os posts aprovados acima e diga no resumo que os de ${pendentes} entram quando ele for aprovado.`
         : `O planejamento de ${pendentes} ainda não foi aprovado pela social media: monte a proposta normalmente e diga no resumo que ela não segue o planejamento do mês porque ele ainda não foi aprovado.`;
     const { proposta, modelo } = await gerar(montarPedido(e, linhas, achado, plano, avisoPlano));
+    for (const p of base?.posts ?? []) {
+      if (!p.roteiro || !ehReels(p)) continue;
+      const chave = normalizar(p.formato);
+      // "REELS 1 — ..." casa com REELS 1, mas não com REELS 10
+      const v = proposta.videos.find((x) => { const t = normalizar(x.titulo); return t.startsWith(chave) && !/^\d/.test(t.slice(chave.length)); });
+      if (!v) continue;
+      v.gancho = p.roteiro.gancho;
+      v.roteiro = roteiroEmPassos(p.roteiro).slice(0, 8);
+      v.cta = p.roteiro.cta;
+      if (p.roteiro.legenda) v.legenda = p.roteiro.legenda;
+      if (p.roteiro.observacao) v.takes = [...v.takes, `Preparar: ${p.roteiro.observacao}`].slice(0, 10);
+    }
     const reels = plano ? base!.posts.filter(ehReels).length : 0;
     return json({
       ok: true,
       proposta: {
         ...proposta,
         base: plano
-          ? { tipo: 'planejamento_mensal', meses: base!.meses, reels, fotos: base!.posts.filter(ehFoto).length }
+          ? { tipo: 'planejamento_mensal', meses: base!.meses, reels, fotos: base!.posts.filter(ehFoto).length, roteiros_aprovados: base!.posts.filter((p) => p.roteiro).length }
           : { tipo: 'livre', aguardando_aprovacao: base?.aguardando ?? [] },
       },
       modelo,
