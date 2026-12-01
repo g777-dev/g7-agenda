@@ -203,8 +203,11 @@ interface PostPlano {
   roteiro?: RoteiroAprovado | null; // roteiro que a videomaker já lapidou e aprovou no G7 OS (/roteiros)
 }
 interface RoteiroAprovado {
-  titulo: string; formato: string; observacao: string | null; gancho: string; cena_gancho: string;
-  cenas: { cena: string; falas: { quem: string | null; texto: string }[] }[]; cena_final: string | null; cta: string; legenda: string; duracao: string;
+  // formato atual (doc "ROTEIROS DE REELS | <CLIENTE>"): blocos em ordem
+  titulo: string; especialista?: string; formato: string; gancho?: string; cta?: string; legenda: string;
+  blocos?: { tipo: string; quem: string | null; texto: string }[]; edicao?: string; validacao?: string | null;
+  // formato antigo (cenas/falas), ainda aceito
+  observacao?: string | null; cena_gancho?: string; cenas?: { cena: string; falas: { quem: string | null; texto: string }[] }[]; cena_final?: string | null;
 }
 interface BasePlano {
   meses: string[];
@@ -281,13 +284,30 @@ async function planejamentoAprovado(achado: ClienteG7 | null, empresa: string, d
 
 /** Roteiro aprovado no G7 OS → passos na ordem do vídeo (formato do roteiro da Agenda). */
 function roteiroEmPassos(r: RoteiroAprovado): string[] {
-  const fala = (f: { quem: string | null; texto: string }) => `${f.quem ? `${f.quem}: ` : 'Fala: '}"${f.texto.replace(/^["“]|["”]$/g, '')}"`;
+  const sem = (t: string) => t.replace(/^["“]|["”]$/g, '');
+  if (r.blocos?.length) {
+    // cada CENA abre um passo; as falas seguintes entram no mesmo passo
+    const passos: string[] = [];
+    let n = 0;
+    for (const b of r.blocos) {
+      if (b.tipo === 'CENA') passos.push(`Cena ${++n}: ${b.texto}`);
+      else {
+        const fala = `${b.tipo}${b.quem ? ` ${b.quem}` : ''}: "${sem(b.texto)}"`;
+        if (passos.length) passos[passos.length - 1] += ` | ${fala}`;
+        else passos.push(fala);
+      }
+    }
+    return passos;
+  }
+  const fala = (f: { quem: string | null; texto: string }) => `${f.quem ? `${f.quem}: ` : 'Fala: '}"${sem(f.texto)}"`;
   return [
-    r.cena_gancho ? `Abertura: ${r.cena_gancho} | Gancho: "${r.gancho.replace(/^["“]|["”]$/g, '')}"` : `Gancho: "${r.gancho.replace(/^["“]|["”]$/g, '')}"`,
-    ...r.cenas.map((c, i) => `Cena ${i + 1}: ${c.cena}${c.falas.length ? ` | ${c.falas.map(fala).join(' ')}` : ''}`),
+    r.cena_gancho ? `Abertura: ${r.cena_gancho} | Gancho: "${sem(r.gancho ?? '')}"` : `Gancho: "${sem(r.gancho ?? '')}"`,
+    ...(r.cenas ?? []).map((c, i) => `Cena ${i + 1}: ${c.cena}${c.falas.length ? ` | ${c.falas.map(fala).join(' ')}` : ''}`),
     ...(r.cena_final ? [`Final: ${r.cena_final}`] : []),
   ];
 }
+const ganchoDe = (r: RoteiroAprovado) => r.blocos?.find((b) => b.tipo === 'GANCHO' || b.tipo === 'PERGUNTA DA CAIXINHA' || b.tipo === 'TEXTO NA TELA')?.texto ?? r.gancho ?? '';
+const ctaDe = (r: RoteiroAprovado) => [...(r.blocos ?? [])].reverse().find((b) => b.tipo === 'CTA')?.texto ?? r.cta ?? '';
 
 const ehReels = (p: PostPlano) => /REELS|V[ÍI]DEO/.test(p.formato);
 const ehFoto = (p: PostPlano) => /FOTO/.test(p.formato);
@@ -572,11 +592,13 @@ Deno.serve(async (req) => {
       // "REELS 1 — ..." casa com REELS 1, mas não com REELS 10
       const v = proposta.videos.find((x) => { const t = normalizar(x.titulo); return t.startsWith(chave) && !/^\d/.test(t.slice(chave.length)); });
       if (!v) continue;
-      v.gancho = p.roteiro.gancho;
+      v.gancho = ganchoDe(p.roteiro) || v.gancho;
       v.roteiro = roteiroEmPassos(p.roteiro).slice(0, 8);
-      v.cta = p.roteiro.cta;
+      v.cta = ctaDe(p.roteiro) || v.cta;
       if (p.roteiro.legenda) v.legenda = p.roteiro.legenda;
-      if (p.roteiro.observacao) v.takes = [...v.takes, `Preparar: ${p.roteiro.observacao}`].slice(0, 10);
+      const preparar = p.roteiro.validacao ?? p.roteiro.observacao;
+      if (p.roteiro.edicao) v.takes = [...v.takes, `Edição: ${p.roteiro.edicao}`].slice(0, 10);
+      if (preparar) v.takes = [...v.takes, `Confirmar antes: ${preparar}`].slice(0, 10);
     }
     const reels = plano ? base!.posts.filter(ehReels).length : 0;
     return json({
