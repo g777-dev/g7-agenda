@@ -29,6 +29,25 @@ export function diaDaSemana(iso: string): number {
   return paraData(iso).getUTCDay();
 }
 
+/** Minutos que faltam até o início do período (horário de Brasília); negativo = já começou. */
+export function minutosAteInicio(data: string, periodo: Periodo, agora = new Date()): number {
+  const [h, m] = PERIODOS[periodo].inicio.split(':').map(Number);
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: FUSO, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(agora);
+  const v = (t: string) => Number(partes.find((p) => p.type === t)?.value ?? 0);
+  const hojeMin = Date.UTC(v('year'), v('month') - 1, v('day')) / 60_000 + v('hour') * 60 + v('minute');
+  const [a, mm, d] = data.split('-').map(Number);
+  const inicioMin = Date.UTC(a, mm - 1, d) / 60_000 + h * 60 + m;
+  return inicioMin - hojeMin;
+}
+
+/** Janela do lembrete: de 1h30 antes até o horário da gravação. */
+export const emJanelaDeLembrete = (data: string, periodo: Periodo, agora = new Date()) => {
+  const f = minutosAteInicio(data, periodo, agora);
+  return f >= 0 && f <= 90;
+};
+
 export function hojeBR(): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: FUSO,

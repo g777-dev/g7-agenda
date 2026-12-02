@@ -4,10 +4,10 @@ import { Ban, CalendarClock, CircleCheck, CircleX, ClipboardList, History, Paper
 import { supabase } from '../../lib/supabase';
 import { mensagemErro } from '../../lib/erros';
 import { useBloqueios } from '../../lib/dados';
-import { fmtData, fmtSlot, hojeBR, janelaClienteNovo, somarDias } from '../../lib/datas';
+import { emJanelaDeLembrete, fmtData, fmtSlot, hojeBR, janelaClienteNovo, somarDias } from '../../lib/datas';
 import { abrirAnexo } from '../../lib/anexos';
 import type { Cliente, Gravacao, LocalTipo, Periodo, PlanejamentoResumo, Slot, StatusGravacao } from '../../lib/tipos';
-import { mensagemConfirmacao, type DadosConfirmacao } from '../../lib/mensagens';
+import { mensagemConfirmacao, mensagemLembrete, type DadosConfirmacao } from '../../lib/mensagens';
 import { AreaTexto, Aviso, Botao, Campo, Entrada, Modal, Selecao, Selo, useToast } from '../ui';
 import { ResumoHorario } from '../comuns';
 import { EscolherHorarioModal, ModalMotivo, useConflito, useMover } from './acoes';
@@ -177,6 +177,10 @@ export function GravacaoModal({
               <Paperclip className="h-4 w-4 shrink-0 text-azul" aria-hidden />
               <span className="truncate font-medium">{gravacao.anexo_nome ?? 'Arquivo do cliente'}</span>
             </button>
+          )}
+
+          {confirmada && emJanelaDeLembrete(gravacao.data, gravacao.periodo) && (
+            <CaixaMensagem titulo="Hora de confirmar com o cliente" texto={mensagemLembrete({ nome_contato: cliente?.nome_contato, periodo: gravacao.periodo })} />
           )}
 
           {confirmada && gravacao.data >= hojeBR() && (

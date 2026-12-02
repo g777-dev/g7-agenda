@@ -17,11 +17,11 @@ import {
   type MapaBloqueios,
 } from '../../lib/datas';
 import { abrirAnexo } from '../../lib/anexos';
-import { mensagemPedido, type DadosConfirmacao } from '../../lib/mensagens';
+import type { DadosConfirmacao } from '../../lib/mensagens';
 import type { Cliente, Gravacao, LocalTipo, PedidoAlteracao, Periodo, Slot, Solicitacao } from '../../lib/tipos';
 import { AreaTexto, Aviso, Botao, Campo, Cartao, Carregando, Entrada, Modal, Selecao, Selo, Vazio, useToast } from '../../components/ui';
 import { EscolherHorarioModal, ModalMotivo, useConflito, useMover } from '../../components/painel/acoes';
-import { CaixaMensagem, ModalConfirmada } from '../../components/painel/Mensagens';
+import { ModalConfirmada } from '../../components/painel/Mensagens';
 
 interface Alerta {
   cliente: Cliente;
@@ -558,10 +558,6 @@ function CartaoSolicitacao({
             <Paperclip className="h-4 w-4" aria-hidden /> {s.anexo_nome ?? 'Arquivo do cliente'}
           </button>
         )}
-      </div>
-
-      <div className="mt-3">
-        <CaixaMensagem titulo="Mensagem para o grupo" texto={mensagemPedido(s)} />
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2 border-t border-linha pt-3">

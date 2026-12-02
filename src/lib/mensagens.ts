@@ -44,6 +44,12 @@ export function mensagemConfirmacao(d: DadosConfirmacao): string {
   ].join('\n');
 }
 
+/** 1h30 antes da gravação: confirma com o cliente que está tudo certo. */
+export function mensagemLembrete(d: { nome_contato?: string | null; periodo: Periodo }): string {
+  const nome = primeiroNome(d.nome_contato);
+  return `${nome ? `Oi, ${nome}!` : 'Oi!'} Tudo certo pra nossa captação hoje às ${PERIODOS[d.periodo].inicio}? 🎬`;
+}
+
 /** Proposta de planejamento em texto corrido, para colar no grupo, na planilha ou num documento. */
 export function textoPlanejamento(
   empresa: string,

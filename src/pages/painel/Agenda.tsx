@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, ClipboardList, GripVertical, Paperclip, Plus } from 'lucide-react';
+import { copiarTexto } from '../../lib/acesso';
+import { mensagemLembrete } from '../../lib/mensagens';
 import { useAuth } from '../../contexts/AuthContext';
 import { abrirAnexo } from '../../lib/anexos';
 import { supabase } from '../../lib/supabase';
@@ -10,6 +12,7 @@ import {
   PERIODOS,
   chaveSlot,
   diasUteisDaSemana,
+  emJanelaDeLembrete,
   fmtDiaMes,
   hojeBR,
   inicioDaSemana,
@@ -33,6 +36,12 @@ export default function Agenda() {
   // Quem planeja só vê a agenda: não agenda, não arrasta e não altera gravações
   const leitura = papel !== 'admin';
   const hoje = hojeBR();
+  // relógio de 1 em 1 minuto: acende a bolinha de lembrete 1h30 antes de cada gravação
+  const [agora, setAgora] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setAgora(new Date()), 60_000);
+    return () => clearInterval(t);
+  }, []);
   const [semana, setSemana] = useState(inicioDaSemana(hoje));
   const dias = diasUteisDaSemana(semana);
   const sexta = dias[4];
@@ -156,8 +165,22 @@ export default function Agenda() {
               : 'border-l-azul';
       const arrastavel = !leitura && g.status === 'confirmada' && !passado;
       const pl = g.status === 'confirmada' && !passado ? planejamentos.get(g.id) : undefined;
+      const lembrete = g.status === 'confirmada' && emJanelaDeLembrete(g.data, g.periodo, agora)
+        ? mensagemLembrete({ nome_contato: c?.nome_contato, periodo: g.periodo })
+        : null;
       return (
-        <div {...alvoProps} className={base}>
+        <div {...alvoProps} className={`${base} relative`}>
+          {lembrete && (
+            <button
+              onClick={() => copiarTexto(lembrete, mostrar, 'Mensagem copiada. É só colar no grupo.')}
+              title={`Hora de confirmar: "${lembrete}" (clique pra copiar)`}
+              aria-label="Copiar mensagem de confirmação da captação"
+              className="absolute -right-1.5 -top-1.5 z-10 flex h-4 w-4 cursor-pointer items-center justify-center"
+            >
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-ambar opacity-70" />
+              <span className="relative inline-flex h-3 w-3 rounded-full bg-ambar ring-2 ring-fundo" />
+            </button>
+          )}
           <button
             draggable={arrastavel}
             onDragStart={(e) => {
@@ -177,6 +200,7 @@ export default function Agenda() {
               {arrastavel && <GripVertical className="hidden h-4 w-4 shrink-0 text-apagado lg:block" aria-hidden />}
             </span>
             <span className="text-xs text-apagado">{c?.nome_contato}</span>
+            {lembrete && <span className="text-xs font-semibold text-ambar-tinta">💬 {lembrete}</span>}
             {g.status === 'realizada' && <span className="text-xs font-semibold text-verde-tinta">Realizada</span>}
             {g.status === 'nao_realizada' && <span className="text-xs font-semibold text-vermelho-tinta">Não realizada</span>}
             {pl && <SituacaoPlanejamento pl={pl} hoje={hoje} />}
