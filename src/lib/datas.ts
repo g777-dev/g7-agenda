@@ -42,10 +42,10 @@ export function minutosAteInicio(data: string, periodo: Periodo, agora = new Dat
   return inicioMin - hojeMin;
 }
 
-/** Janela do lembrete: de 1h30 antes até o horário da gravação. */
+/** Janela do lembrete: de 1h30 antes até o fim da gravação (2h30 de duração). */
 export const emJanelaDeLembrete = (data: string, periodo: Periodo, agora = new Date()) => {
   const f = minutosAteInicio(data, periodo, agora);
-  return f >= 0 && f <= 90;
+  return f >= -150 && f <= 90;
 };
 
 export function hojeBR(): string {

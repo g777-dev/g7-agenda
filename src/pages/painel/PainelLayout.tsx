@@ -9,6 +9,7 @@ import { prepararSom, removerInscricao, renovarInscricao, tocarSom } from '../..
 import { IconeNotificacoes, ModalAparelho, useNotificacoes } from '../../components/Aparelho';
 import { Marca } from '../../components/comuns';
 import { useToast } from '../../components/ui';
+import { AvisoLembretes } from '../../components/painel/AvisoLembretes';
 
 export default function PainelLayout() {
   const { nomeEquipe, sair, papel } = useAuth();
@@ -195,6 +196,7 @@ export default function PainelLayout() {
         </div>
       </aside>
       <main className="min-w-0 flex-1 px-4 py-6 lg:px-8 lg:py-8">
+        <AvisoLembretes />
         <Outlet />
       </main>
       <ModalAparelho
