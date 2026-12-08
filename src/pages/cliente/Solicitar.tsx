@@ -18,6 +18,7 @@ import {
   mesDe,
   motivoSlotFechado,
   diaUtilN,
+  ehDiaUtil,
   primeiroDiaPedido,
   slotJaComecou,
   somarDias,
@@ -88,8 +89,19 @@ export default function Solicitar() {
       if (!cliente.data_onboarding) return { erro: 'sem_onboarding' };
       const janela = janelaClienteNovo(cliente.data_onboarding, mapa);
       // Se a janela já passou, não trava: abre os próximos 5 dias úteis.
-      const fim = janela.fim < primeiroDia ? diaUtilN(primeiroDia, 4, mapa) : janela.fim;
+      let fim = janela.fim < primeiroDia ? diaUtilN(primeiroDia, 4, mapa) : janela.fim;
       const inicio = janela.inicio > primeiroDia ? janela.inicio : primeiroDia;
+      // O cliente precisa de 2 opções: se a janela não tiver 2 horários livres, estende até ter.
+      const livre = (d: string, p: Periodo) =>
+        !motivoSlotFechado(d, p, mapa) && !slotJaComecou(d, p) && !ocupacao.has(chaveSlot(d, p));
+      let livres = 0;
+      let d = inicio;
+      for (let i = 0; i < 60; i++) {
+        if (ehDiaUtil(d, mapa)) livres += (['manha', 'tarde'] as Periodo[]).filter((p) => livre(d, p)).length;
+        if (d >= fim && livres >= 2) break;
+        d = somarDias(d, 1);
+      }
+      if (d > fim) fim = d;
       return { inicio, fim, janela: { inicio: janela.inicio, fim }, mes: null };
     }
     const mes = mesUrl ?? janelas[0]?.mes;
@@ -98,7 +110,7 @@ export default function Solicitar() {
     return inicio > fimDoMes(mes)
       ? { erro: 'mes_passou', mes }
       : { inicio, fim: fimDoMes(mes), janela: null, mes };
-  }, [cliente, pronto, mapa, hoje, janelas, mesUrl]);
+  }, [cliente, pronto, mapa, hoje, janelas, mesUrl, ocupacao]);
 
   const estadoSlot = useCallback(
     (data: string, periodo: Periodo): EstadoSlot => {
@@ -108,7 +120,6 @@ export default function Solicitar() {
       const o = ocupacao.get(chaveSlot(data, periodo));
       if (!o) return { estado: 'livre' };
       if (o.proprio) return { estado: 'ocupado', rotulo: 'Sua gravação' };
-      if (cliente?.tipo === 'novo' && o.tipo_cliente === 'recorrente') return { estado: 'consulta' };
       return { estado: 'ocupado' };
     },
     [mapa, ocupacao, cliente],
@@ -260,8 +271,7 @@ export default function Solicitar() {
             <AvisoCancelamento />
             {alvo.janela && (
               <Aviso tipo="info" titulo={`Sua gravação precisa acontecer até ${fmtData(alvo.janela.fim)}`}>
-                Horários marcados como "Sob consulta" podem ser pedidos: nossa equipe verifica se consegue reorganizar
-                a agenda para você.
+                Escolha 2 horários livres. Os horários já ocupados ou bloqueados aparecem fechados.
               </Aviso>
             )}
             <p className="font-semibold" aria-live="polite">
