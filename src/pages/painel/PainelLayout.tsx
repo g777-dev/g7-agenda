@@ -116,7 +116,6 @@ export default function PainelLayout() {
     ? [
         { para: '/painel', fim: true, texto: 'Solicitações', Icone: Inbox, contador: pendencias },
         { para: '/painel/agenda', texto: 'Agenda', Icone: CalendarDays },
-        { para: '/painel/planejamento', texto: 'Planejamento', Icone: ClipboardList, contador: aPlanejar },
         { para: '/painel/janelas', texto: 'Janelas', Icone: CalendarRange },
         { para: '/painel/clientes', texto: 'Clientes', Icone: Users },
         { para: '/painel/bloqueios', texto: 'Bloqueios', Icone: Ban },
